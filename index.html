@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Meeting Notes Generator</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --card: #1a1d24;
+    --border: #2a2e38;
+    --text: #e8e9ec;
+    --muted: #9aa0ac;
+    --accent: #6c8cff;
+    --accent-dim: #3a4a8f;
+    --ok: #4ade80;
+    --err: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 16px;
+    padding-bottom: 60px;
+  }
+  h1 { font-size: 1.3rem; margin: 0 0 4px; }
+  .subtitle { color: var(--muted); font-size: 0.85rem; margin-bottom: 20px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 14px;
+  }
+  .card h2 { font-size: 0.95rem; margin: 0 0 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  label { display: block; font-size: 0.85rem; margin-bottom: 6px; color: var(--text); }
+  input[type=text], input[type=password], input[type=number], select {
+    width: 100%;
+    padding: 10px 12px;
+    background: #12141a;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    font-size: 0.95rem;
+    margin-bottom: 12px;
+  }
+  input[type=file] { width: 100%; margin-bottom: 12px; color: var(--muted); }
+  .checkbox-row { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 0.85rem; color: var(--muted); }
+  .checkbox-row input { width: auto; margin: 0; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  button {
+    width: 100%;
+    padding: 14px;
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: 10px;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:disabled { background: var(--accent-dim); cursor: not-allowed; }
+  button.secondary { background: #2a2e38; margin-top: 8px; }
+  #status {
+    font-size: 0.85rem;
+    color: var(--muted);
+    white-space: pre-wrap;
+    margin-top: 12px;
+    line-height: 1.5;
+  }
+  #status .ok { color: var(--ok); }
+  #status .err { color: var(--err); }
+  .output-box {
+    white-space: pre-wrap;
+    background: #12141a;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    font-size: 0.85rem;
+    max-height: 400px;
+    overflow-y: auto;
+    margin-bottom: 10px;
+  }
+  .hidden { display: none; }
+  .note {
+    font-size: 0.78rem;
+    color: var(--muted);
+    margin-top: -6px;
+    margin-bottom: 12px;
+  }
+</style>
+</head>
+<body>
+
+<h1>Meeting Notes Generator</h1>
+<div class="subtitle">Audio → transcript → structured notes. Runs entirely in this page.</div>
+
+<div class="card">
+  <h2>API Keys</h2>
+  <label for="sarvamKey">Sarvam AI key</label>
+  <input type="password" id="sarvamKey" placeholder="sk_...">
+  <label for="anthropicKey">Anthropic key</label>
+  <input type="password" id="anthropicKey" placeholder="sk-ant-...">
+  <div class="checkbox-row">
+    <input type="checkbox" id="rememberKeys">
+    <label for="rememberKeys" style="margin:0;">Remember keys on this device (stored only in this browser)</label>
+  </div>
+  <div class="note">Keys are used directly from this page to call Sarvam and Anthropic. Nothing is sent anywhere else. Still, treat this page like a password manager — don't share the saved file with anyone.</div>
+</div>
+
+<div class="card">
+  <h2>Recording</h2>
+  <label for="audioFile">Audio file (WAV)</label>
+  <input type="file" id="audioFile" accept="audio/wav,.wav">
+  <div class="row2">
+    <div>
+      <label for="language">Language</label>
+      <select id="language">
+        <option value="en-IN">English (India)</option>
+        <option value="hi-IN">Hindi</option>
+        <option value="bn-IN">Bengali</option>
+        <option value="ta-IN">Tamil</option>
+        <option value="te-IN">Telugu</option>
+        <option value="mr-IN">Marathi</option>
+        <option value="gu-IN">Gujarati</option>
+        <option value="kn-IN">Kannada</option>
+        <option value="ml-IN">Malayalam</option>
+        <option value="pa-IN">Punjabi</option>
+        <option value="od-IN">Odia</option>
+      </select>
+    </div>
+    <div>
+      <label for="speakers">Expected speakers</label>
+      <input type="number" id="speakers" value="2" min="1" max="20">
+    </div>
+  </div>
+  <div class="note">Speaker count only matters for recordings over 30 seconds (diarization).</div>
+</div>
+
+<button id="runBtn">Transcribe &amp; Generate Notes</button>
+<div id="status"></div>
+
+<div id="resultsSection" class="hidden">
+  <div class="card">
+    <h2>Transcript</h2>
+    <div id="transcriptBox" class="output-box"></div>
+    <button class="secondary" id="downloadTranscriptBtn">Download transcript (.txt)</button>
+  </div>
+  <div class="card">
+    <h2>Meeting Notes</h2>
+    <div id="notesBox" class="output-box"></div>
+    <button class="secondary" id="downloadNotesBtn">Download notes (.md)</button>
+  </div>
+</div>
+
+<script>
+const REST_LIMIT_SECONDS = 30;
+const SARVAM_BASE = "https://api.sarvam.ai";
+const ANTHROPIC_BASE = "https://api.anthropic.com/v1/messages";
+
+const statusEl = document.getElementById('status');
+const runBtn = document.getElementById('runBtn');
+const resultsSection = document.getElementById('resultsSection');
+const transcriptBox = document.getElementById('transcriptBox');
+const notesBox = document.getElementById('notesBox');
+
+let lastTranscript = "";
+let lastNotes = "";
+let lastBaseName = "meeting";
+
+function log(msg, cls) {
+  const line = document.createElement('div');
+  if (cls) line.className = cls;
+  line.textContent = msg;
+  statusEl.appendChild(line);
+  statusEl.scrollTop = statusEl.scrollHeight;
+}
+
+function clearLog() {
+  statusEl.innerHTML = "";
+}
+
+// Restore saved keys on load
+window.addEventListener('DOMContentLoaded', () => {
+  const savedSarvam = localStorage.getItem('mng_sarvam_key');
+  const savedAnthropic = localStorage.getItem('mng_anthropic_key');
+  if (savedSarvam || savedAnthropic) {
+    document.getElementById('sarvamKey').value = savedSarvam || "";
+    document.getElementById('anthropicKey').value = savedAnthropic || "";
+    document.getElementById('rememberKeys').checked = true;
+  }
+});
+
+// ---------- WAV duration (parsed directly from file header, no audio decode needed) ----------
+function getWavDurationSeconds(arrayBuffer) {
+  const view = new DataView(arrayBuffer);
+  if (view.getUint32(0, false) !== 0x52494646) throw new Error("Not a valid WAV file (missing RIFF header)");
+
+  let offset = 12; // skip RIFF header + "WAVE"
+  let sampleRate = null, channels = null, bitsPerSample = null, dataSize = null;
+
+  while (offset < view.byteLength - 8) {
+    const chunkId = String.fromCharCode(
+      view.getUint8(offset), view.getUint8(offset + 1),
+      view.getUint8(offset + 2), view.getUint8(offset + 3)
+    );
+    const chunkSize = view.getUint32(offset + 4, true);
+
+    if (chunkId === "fmt ") {
+      channels = view.getUint16(offset + 10, true);
+      sampleRate = view.getUint32(offset + 12, true);
+      bitsPerSample = view.getUint16(offset + 22, true);
+    } else if (chunkId === "data") {
+      dataSize = chunkSize;
+    }
+    offset += 8 + chunkSize + (chunkSize % 2); // chunks are word-aligned
+  }
+
+  if (!sampleRate || !dataSize || !bitsPerSample || !channels) {
+    throw new Error("Could not parse WAV header (missing fmt or data chunk)");
+  }
+  const bytesPerSecond = sampleRate * channels * (bitsPerSample / 8);
+  return dataSize / bytesPerSecond;
+}
+
+// ---------- Sarvam: short audio (REST API) ----------
+async function transcribeShort(file, sarvamKey, language) {
+  log("Using REST API (audio ≤ 30s)...");
+  const form = new FormData();
+  form.append("file", file, file.name);
+  form.append("model", "saaras:v3");
+  form.append("mode", "transcribe");
+  form.append("language_code", language);
+
+  const res = await fetch(`${SARVAM_BASE}/speech-to-text`, {
+    method: "POST",
+    headers: { "api-subscription-key": sarvamKey },
+    body: form,
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Sarvam REST API error (${res.status}): ${text}`);
+  }
+  const data = await res.json();
+  return data.transcript;
+}
+
+// ---------- Sarvam: long audio (Batch API) ----------
+async function transcribeLong(file, sarvamKey, language, numSpeakers) {
+  log("Using Batch API (audio > 30s)...");
+
+  // 1. Initiate job
+  log("Creating job...");
+  let res = await fetch(`${SARVAM_BASE}/speech-to-text/job/v1`, {
+    method: "POST",
+    headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      job_parameters: {
+        model: "saaras:v3",
+        mode: "transcribe",
+        language_code: language,
+        with_diarization: true,
+        num_speakers: numSpeakers,
+      },
+    }),
+  });
+  if (!res.ok) throw new Error(`Job creation failed (${res.status}): ${await res.text()}`);
+  const jobData = await res.json();
+  const jobId = jobData.job_id;
+  log(`Job created: ${jobId}`, "ok");
+
+  // 2. Get upload URL
+  log("Requesting upload URL...");
+  res = await fetch(`${SARVAM_BASE}/speech-to-text/job/v1/upload-files`, {
+    method: "POST",
+    headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+    body: JSON.stringify({ job_id: jobId, files: [file.name] }),
+  });
+  if (!res.ok) throw new Error(`Upload URL request failed (${res.status}): ${await res.text()}`);
+  const uploadData = await res.json();
+  const uploadUrl = uploadData.upload_urls[file.name].file_url;
+
+  // 3. Upload the file directly to storage
+  log("Uploading audio file...");
+  const fileBuffer = await file.arrayBuffer();
+  res = await fetch(uploadUrl, {
+    method: "PUT",
+    headers: { "x-ms-blob-type": "BlockBlob", "Content-Type": "audio/wav" },
+    body: fileBuffer,
+  });
+  if (!res.ok) {
+    throw new Error(
+      `File upload failed (${res.status}). If this is a CORS error, the Batch API's ` +
+      `storage step may not support direct browser uploads — use the Sarvam dashboard ` +
+      `for this recording instead.`
+    );
+  }
+  log("Upload complete.", "ok");
+
+  // 4. Start job
+  log("Starting job...");
+  res = await fetch(`${SARVAM_BASE}/speech-to-text/job/v1/${jobId}/start`, {
+    method: "POST",
+    headers: { "api-subscription-key": sarvamKey },
+  });
+  if (!res.ok) throw new Error(`Job start failed (${res.status}): ${await res.text()}`);
+
+  // 5. Poll status
+  log("Processing (this can take a while for long recordings)...");
+  let statusData;
+  const pollStart = Date.now();
+  const timeoutMs = 30 * 60 * 1000; // 30 minutes
+  while (true) {
+    if (Date.now() - pollStart > timeoutMs) throw new Error("Timed out waiting for transcription job.");
+    await new Promise(r => setTimeout(r, 5000));
+    res = await fetch(`${SARVAM_BASE}/speech-to-text/job/v1/${jobId}/status`, {
+      headers: { "api-subscription-key": sarvamKey },
+    });
+    if (!res.ok) throw new Error(`Status check failed (${res.status}): ${await res.text()}`);
+    statusData = await res.json();
+    log(`Job state: ${statusData.job_state}`);
+    if (["Completed", "PartiallyCompleted", "Failed"].includes(statusData.job_state)) break;
+  }
+
+  if (statusData.job_state === "Failed" || !statusData.job_details || !statusData.job_details[0].outputs) {
+    throw new Error(`Job did not complete successfully: ${statusData.error_message || "unknown error"}`);
+  }
+
+  // 6. Get download URL for output JSON
+  const outputFileName = statusData.job_details[0].outputs[0].file_name;
+  log(`Fetching results (${outputFileName})...`);
+  res = await fetch(`${SARVAM_BASE}/speech-to-text/job/v1/download-files`, {
+    method: "POST",
+    headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+    body: JSON.stringify({ job_id: jobId, files: [outputFileName] }),
+  });
+  if (!res.ok) throw new Error(`Download link request failed (${res.status}): ${await res.text()}`);
+  const downloadData = await res.json();
+  const downloadUrl = downloadData.download_urls[outputFileName].file_url;
+
+  // 7. Fetch the actual transcript JSON
+  res = await fetch(downloadUrl);
+  if (!res.ok) throw new Error(`Downloading transcript file failed (${res.status})`);
+  const resultJson = await res.json();
+
+  if (resultJson.diarized_transcript) {
+    return resultJson.diarized_transcript.entries
+      .map(e => `[${e.start_time_seconds.toFixed(2)}] Speaker ${e.speaker_id}: ${e.transcript}`)
+      .join("\n");
+  }
+  return resultJson.transcript || "";
+}
+
+// ---------- Claude: generate meeting notes ----------
+const MEETING_NOTES_PROMPT = `You are an assistant that turns raw meeting transcripts into clear, well-organized meeting notes.
+
+Given the transcript below, produce Markdown meeting notes with these sections, in this order:
+
+## Summary
+2-4 sentences capturing the purpose and outcome of the meeting.
+
+## Key Discussion Points
+Bullet list of the main topics discussed, one line each.
+
+## Decisions Made
+Bullet list of concrete decisions. If none, write "No formal decisions were made."
+
+## Action Items
+A table with columns: Owner | Action | Due Date (if mentioned, else "Not specified").
+Only include items with a clear, actionable task. Infer the owner from who
+volunteered or was assigned the task in the transcript, or from speaker labels
+if present; if unclear, write "Unassigned".
+
+## Next Steps
+Bullet list of what happens next / the plan going forward.
+
+## Open Questions
+Bullet list of unresolved questions or topics needing follow-up. If none, write "None."
+
+Rules:
+- Base everything strictly on the transcript. Do not invent names, dates, or commitments not present in it.
+- Keep it concise and skimmable.
+- Note that this transcript may contain speech-to-text errors — use context to interpret sensibly.
+
+Transcript:
+---
+{transcript}
+---`;
+
+async function generateNotes(transcript, anthropicKey) {
+  log("Generating meeting notes...");
+  const res = await fetch(ANTHROPIC_BASE, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": anthropicKey,
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true",
+    },
+    body: JSON.stringify({
+      model: "claude-sonnet-4-6",
+      max_tokens: 2000,
+      messages: [{ role: "user", content: MEETING_NOTES_PROMPT.replace("{transcript}", transcript) }],
+    }),
+  });
+  if (!res.ok) throw new Error(`Claude API error (${res.status}): ${await res.text()}`);
+  const data = await res.json();
+  return data.content.filter(b => b.type === "text").map(b => b.text).join("");
+}
+
+// ---------- Main flow ----------
+document.getElementById('runBtn').addEventListener('click', async () => {
+  clearLog();
+  resultsSection.classList.add('hidden');
+  runBtn.disabled = true;
+
+  try {
+    const fileInput = document.getElementById('audioFile');
+    const sarvamKey = document.getElementById('sarvamKey').value.trim();
+    const anthropicKey = document.getElementById('anthropicKey').value.trim();
+    const language = document.getElementById('language').value;
+    const numSpeakers = parseInt(document.getElementById('speakers').value, 10) || 2;
+    const remember = document.getElementById('rememberKeys').checked;
+
+    if (remember) {
+      localStorage.setItem('mng_sarvam_key', sarvamKey);
+      localStorage.setItem('mng_anthropic_key', anthropicKey);
+    } else {
+      localStorage.removeItem('mng_sarvam_key');
+      localStorage.removeItem('mng_anthropic_key');
+    }
+
+    if (!fileInput.files.length) throw new Error("Choose a WAV file first.");
+    if (!sarvamKey) throw new Error("Enter your Sarvam AI key.");
+    if (!anthropicKey) throw new Error("Enter your Anthropic key.");
+
+    const file = fileInput.files[0];
+    lastBaseName = file.name.replace(/\.wav$/i, "");
+
+    log(`File: ${file.name} (${(file.size / 1024).toFixed(0)} KB)`);
+    const buffer = await file.arrayBuffer();
+    const duration = getWavDurationSeconds(buffer);
+    log(`Duration: ${duration.toFixed(1)} seconds`);
+
+    let transcript;
+    if (duration <= REST_LIMIT_SECONDS) {
+      transcript = await transcribeShort(file, sarvamKey, language);
+    } else {
+      transcript = await transcribeLong(file, sarvamKey, language, numSpeakers);
+    }
+
+    if (!transcript || !transcript.trim()) throw new Error("Transcription returned no text.");
+    log("Transcription complete.", "ok");
+    lastTranscript = transcript;
+    transcriptBox.textContent = transcript;
+
+    const notes = await generateNotes(transcript, anthropicKey);
+    log("Notes generated.", "ok");
+    lastNotes = notes;
+    notesBox.textContent = notes;
+
+    resultsSection.classList.remove('hidden');
+    log("Done.", "ok");
+  } catch (err) {
+    log(`Error: ${err.message}`, "err");
+  } finally {
+    runBtn.disabled = false;
+  }
+});
+
+document.getElementById('downloadTranscriptBtn').addEventListener('click', () => {
+  downloadText(`${lastBaseName}.transcript.txt`, lastTranscript);
+});
+document.getElementById('downloadNotesBtn').addEventListener('click', () => {
+  downloadText(`${lastBaseName}.notes.md`, lastNotes);
+});
+
+function downloadText(filename, text) {
+  const blob = new Blob([text], { type: "text/plain" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+</script>
+
+</body>
+</html>
